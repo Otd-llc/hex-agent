@@ -29,7 +29,10 @@ export const HELD_TOOLS = [
 // (the bench kit's models), not a measured item. One may be named more than once (five tips).
 export const KIT_ITEMS = [
   'solder-roll-54x30-w0.5', 'solder-roll-54x30-w0.6', 'solder-roll-54x30-w0.8', 'solder-roll-54x30-w1.0', 'solder-roll-54x30-w1.2',
-  'braid-reel-56x8-b2.5', 'flux-bottle-32x107', 'iron-tip-6.5x40',
+  'solder-roll-45x25-w0.5', 'solder-roll-45x25-w0.8', 'solder-roll-45x25-w1.0',
+  'solder-roll-63x52-w0.8', 'solder-roll-63x52-w1.0', 'solder-roll-63x52-w1.2',
+  'braid-reel-56x8-b1.5', 'braid-reel-56x8-b2.0', 'braid-reel-56x8-b2.5', 'braid-reel-56x8-b3.0', 'braid-reel-56x8-b3.5',
+  'flux-bottle-32x107', 'flux-pen-12x140', 'tin-39x12', 'iron-tip-6.5x40',
 ];
 export const HOLDER_FILLS = ['plain', 'organic'];
 export const HOLDER_SIZES = ['S', 'M', 'L'];
@@ -170,7 +173,8 @@ export const DESIGN_HOLDER_SPEC = {
     'hex drivers and the screwdriver shaft down in raked holes, wire strippers head down with their handles fanned open), ' +
     'made and proved offline by hex-core: built, and each tool dropped in, tipped and taken out. Tools it cannot hold at this bin and size are dropped, ' +
     'each with the reason. Or a solder kit instead of hand tools: rolls on edge in cradles that feed each wire out through its own eye in the front wall ' +
-    '(a fifth roll on a raised deck behind), a braid reel likewise, iron tips point up in holes, a flux bottle in a cup; the items are named by family ' +
+    '(more on a raised deck behind), braid reels likewise, iron tips point up in holes, a flux bottle, flux pen or tinner tin each in a cup; ' +
+    'what does not fit is dropped with the reason; the items are named by family ' +
     'and size and held alone, an item may be named more than once. The live build cannot show the holder yet: place the plain bolt-on bin it is made on. Takes 10 to 60 s.',
   parameters: {
     type: 'object',

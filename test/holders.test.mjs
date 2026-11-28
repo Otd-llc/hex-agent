@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync, existsSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { checkHolderArgs, parseResult, parseBuild, designHolder, holderConfig, HELD_TOOLS } from '../src/holders.mjs';
+import { checkHolderArgs, parseResult, parseBuild, designHolder, holderConfig, HELD_TOOLS, KIT_ITEMS } from '../src/holders.mjs';
 import { createTools, toolSpecsFor } from '../src/tools.mjs';
 
 const ARGS = { tools: ['cutters', 'tweezers-blunt'], base: 'hex-bin-bolt-edge-m-solid-x2', size: 'L' };
@@ -18,6 +18,45 @@ test('design_holder arguments are checked before anything runs', () => {
   assert.match(checkHolderArgs({ ...ARGS, size: 'XL' }), /one of S, M, L/);
   assert.match(checkHolderArgs({ ...ARGS, spareSlots: 9 }), /0 to 4/);
   assert.equal(checkHolderArgs({ ...ARGS, tools: ['driver-1.5', 'driver-3.0', 'screwdriver', 'tweezers-blunt', 'strippers'] }), null, 'the drivers and the strippers are held tools');
+});
+
+const KIT = {
+  tools: ['solder-roll-54x30-w0.8', 'solder-roll-54x30-w0.6', 'solder-roll-54x30-w1.0', 'solder-roll-54x30-w1.2', 'solder-roll-54x30-w0.5',
+    'braid-reel-56x8-b2.5', 'flux-bottle-32x107', ...Array(5).fill('iron-tip-6.5x40')],
+  base: 'hex-bin-bolt-edge-m-solid-x2', size: 'L', fill: 'organic',
+};
+
+test("a kit's items: named by family and size, one more than once, held alone", () => {
+  assert.equal(checkHolderArgs(KIT), null, 'five tips of one size are five items');
+  assert.match(checkHolderArgs({ ...KIT, tools: [...KIT.tools, 'cutters'] }), /held alone/);
+  assert.match(checkHolderArgs({ ...KIT, tools: ['solder-roll-54x30-w0.7'] }), /not held by the family/);
+  assert.match(checkHolderArgs({ ...KIT, fill: 'lumpy' }), /fill: one of plain, organic/);
+  assert.ok(KIT_ITEMS.every((i) => /^[a-z-]+-[0-9.]+x[0-9.]+(-[a-z][0-9.]+)?$/.test(i)), 'generic names and sizes only');
+});
+
+test('a kit is proved with the held folder the generator names', async () => {
+  const config = fakeCore();
+  const outDir = mkdtempSync(join(tmpdir(), 'run-'));
+  const calls = [];
+  const exec = async (cmd, args) => {
+    calls.push([cmd, ...args]);
+    if (cmd === 'py' && args[0].endsWith('print_file.py')) return { code: 1, stdout: '', stderr: '' };
+    if (cmd === 'py') {
+      const out = args[2];
+      const recipe = join(out, 'k.recipe.json'), scene = join(out, 'k.scene.json');
+      writeFileSync(recipe, '{}');
+      writeFileSync(scene, JSON.stringify({ tools: [{ tool: 'iron-tip-6.5x40', held_by: 'point up in a round hole' }, { tool: 'iron-tip-6.5x40', held_by: 'point up in a round hole' }] }));
+      return { code: 0, stdout: `HOLDER result ${JSON.stringify({ made: true, tools: ['iron-tip-6.5x40', 'iron-tip-6.5x40'], dropped: [], recipe, scene, held: '/core/fixtures/held-families' })}`, stderr: '' };
+    }
+    const gate = ['VERDICT clear x', 'PROVED at every feature: true; B-rep volume 1 mm3', 'HELD iron-tip-6.5x40 OK: x', 'HELD iron-tip-6.5x40 OK: x'];
+    return { code: 0, stdout: gate.join(String.fromCharCode(10)), stderr: '' };
+  };
+  const r = await designHolder({ ...KIT, tools: ['iron-tip-6.5x40', 'iron-tip-6.5x40'], fill: undefined }, { config, outDir, exec, name: 'k' });
+  assert.equal(r.proved, true, JSON.stringify(r));
+  assert.equal(calls[1][calls[1].indexOf('--held') + 1], '/core/fixtures/held-families');
+  assert.match(r.note, /estimates/);
+  const spec = JSON.parse(readFileSync(join(r.files.folder, 'spec.json'), 'utf8'));
+  assert.equal(spec.fill, undefined, "no fill asked, none written: the generator's default");
 });
 
 test('the generator\'s result line and the build gate\'s lines are read', () => {
@@ -124,7 +163,7 @@ test('design_holder is offered only with the holders feature, and reports to the
   const on = toolSpecsFor({ holders: true }).map((t) => t.name);
   assert.deepEqual(on.slice(-2), ['design_holder', 'finish']);
   const spec = toolSpecsFor({ holders: true }).find((t) => t.name === 'design_holder');
-  assert.deepEqual(spec.parameters.properties.tools.items.enum, HELD_TOOLS);
+  assert.deepEqual(spec.parameters.properties.tools.items.enum, [...HELD_TOOLS, ...KIT_ITEMS]);
   const hex = { async call() { return undefined; } };
   assert.match((await createTools(hex).run('design_holder', ARGS)).error, /off in this session/);
   const events = [];
@@ -181,4 +220,14 @@ test('in the loop: +holders offers design_holder, says how to use it, and the tr
   assert.deepEqual(asked, [ARGS]);
   assert.equal(r.features.holders, true);
   assert.ok(r.events.some((e) => e.type === 'holder' && e.proved === true));
+});
+
+test("live: hex-core makes the owner's solder kit, every roll fed through a closed eye", { skip: !process.env.HEX_CORE_DIR && 'HEX_CORE_DIR not set', timeout: 300_000 }, async () => {
+  const outDir = mkdtempSync(join(tmpdir(), 'run-'));
+  const r = await designHolder(KIT, { outDir, name: 'kit' });
+  assert.ok(!r.error, r.error);
+  assert.equal(r.proved, true, JSON.stringify(r));
+  assert.equal(r.holds.length, 12);
+  assert.ok(r.holds.every((h) => h.check === 'OK'), JSON.stringify(r.holds));
+  assert.equal(r.holds.filter((h) => /eye in the front wall/.test(h.heldBy)).length, 6, 'five rolls and the reel');
 });

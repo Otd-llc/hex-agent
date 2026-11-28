@@ -60,7 +60,7 @@ Plan as a role graph, and place the parts with plan_build, not apply. After look
 // Holders (--features=+holders): a tool holder made and proved offline by hex-core.
 export const HOLDERS = `
 
-A brief that asks to hold hand tools (cutters, needle-nose pliers, tweezers) upright on a bin: design_holder makes the holder on an edge bolt-on bin and proves it with the tools in it, offline. Place the plain bolt-on bin it names in the build (find_sockets family binBolt; a two- or three-storey solid edge bin, which the cutters need), call design_holder with that stem and the size, and report what it holds and what it dropped, with the reason, in finish. The live build shows the plain bin, not the holder: say the holder is a print file in the run folder, so a requirement it serves is partial on the build and met by the file.`;
+A brief that asks to hold hand tools (cutters, needle-nose pliers, tweezers) upright on a bin: design_holder makes the holder on an edge bolt-on bin and proves it with the tools in it, offline. Place the plain bolt-on bin it names in the build (find_sockets family binBolt; a two- or three-storey solid edge bin, which the cutters need), call design_holder with that stem and the size, and report what it holds and what it dropped, with the reason, in finish. The live build shows the plain bin, not the holder: say the holder is a print file in the run folder, so a requirement it serves is partial on the build and met by the file. A brief for a soldering kit (solder rolls that feed out of the bin, desoldering braid, iron tips, flux) is a kit: name its items by family and size (design_holder's list), held alone on a two-storey solid edge bin; their sizes are estimates, which finish says.`;
 
 const WRAP_TURNS = 4;
 const WRAP_UP = (n) =>

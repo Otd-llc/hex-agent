@@ -8,8 +8,8 @@
 // agent places the plain bolt bin and the holder's files go to the run folder.
 //
 // Off by default: --features=+holders. Needs HEX_CORE_DIR (a hex-core checkout with
-// `cargo build --release -p hex-cad-cli` run); a python with numpy (HEX_PYTHON, default
-// `python`) for the print file only (tools/bolt_on/print_file.py).
+// `cargo build --release -p hex-cad-cli` run); nothing else: the generator, the gate and the
+// print file are all that one binary (no Python since hex-core #211's `hex-cad print-file`).
 
 import { execFile } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -47,7 +47,6 @@ export function holderConfig(env = process.env) {
   const dir = env.HEX_CORE_DIR ? resolve(env.HEX_CORE_DIR) : null;
   return {
     dir,
-    python: env.HEX_PYTHON || 'python',
     exe: dir ? join(dir, 'target', 'release', process.platform === 'win32' ? 'hex-cad.exe' : 'hex-cad') : null,
   };
 }
@@ -133,7 +132,7 @@ export async function designHolder(args, { config = holderConfig(), outDir, exec
   const heldBy = Object.fromEntries(scene.tools.map((t) => [t.tool, t.held_by]));
   const proved = gate.code === 0 && b.verdict === 'clear' && b.proved && b.held.length === made.tools.length && b.held.every((h) => h.verdict === 'OK');
   // The print file, only for a proved holder: the built STL as a PrusaSlicer 3MF carrying the house
-  // print intent, the holder's fill at 10% infill and the bin at 30% (hex-core tools/bolt_on/print_file.py).
+  // print intent, the holder's fill at 10% infill and the bin at 30% (hex-core `hex-cad print-file`).
   let print = null;
   let printProblem = null;
   if (proved && made.print) {
@@ -142,10 +141,10 @@ export async function designHolder(args, { config = holderConfig(), outDir, exec
       printProblem = `no print file: the build wrote ${stl.length} STL files`;
     } else {
       const out = join(dir, `${id}.3mf`);
-      const p = await exec(config.python, [join(config.dir, 'tools', 'bolt_on', 'print_file.py'), join(buildDir, stl[0]), made.print, out]);
+      const p = await exec(config.exe, ['print-file', join(buildDir, stl[0]), made.print, out]);
       writeFileSync(join(dir, 'print.log'), p.stdout + p.stderr);
       if (p.code === 0 && existsSync(out)) print = out;
-      else printProblem = `no print file: print_file.py exit ${p.error ?? p.code}`;
+      else printProblem = `no print file: hex-cad print-file exit ${p.error ?? p.code}`;
     }
   }
   return {

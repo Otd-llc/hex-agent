@@ -40,7 +40,7 @@ test('a kit is proved with the held folder the generator names', async () => {
   const calls = [];
   const exec = async (cmd, args) => {
     calls.push([cmd, ...args]);
-    if (cmd === 'py' && args[0].endsWith('print_file.py')) return { code: 1, stdout: '', stderr: '' };
+    if (args[0] === 'print-file') return { code: 1, stdout: '', stderr: '' };
     if (args[0] === 'holder') {
       const out = args[2];
       const recipe = join(out, 'k.recipe.json'), scene = join(out, 'k.scene.json');
@@ -76,7 +76,7 @@ test('the generator\'s result line and the build gate\'s lines are read', () => 
 function fakeCore() {
   const dir = mkdtempSync(join(tmpdir(), 'hex-core-'));
   mkdirSync(join(dir, 'target', 'release'), { recursive: true });
-  const config = holderConfig({ HEX_CORE_DIR: dir, HEX_PYTHON: 'py' });
+  const config = holderConfig({ HEX_CORE_DIR: dir });
   writeFileSync(config.exe, '');
   return config;
 }
@@ -86,7 +86,7 @@ function fakeExec({ made = true, gate = 'ok' } = {}) {
   const calls = [];
   const exec = async (cmd, args) => {
     calls.push([cmd, ...args]);
-    if (cmd === 'py' && args[0].endsWith('print_file.py')) {
+    if (args[0] === 'print-file') {
       writeFileSync(args[3], 'PK');
       return { code: 0, stdout: `PRINT wrote ${args[3]}`, stderr: '' };
     }
@@ -127,8 +127,8 @@ test('a holder made and proved: what it holds, what it dropped and why, and wher
   assert.equal(calls[1][0], config.exe);
   assert.ok(calls[1].includes('--held') && calls[1].includes('--scene'));
   assert.ok(existsSync(join(r.files.folder, 'build.log')));
-  // a proved holder gets its print file: print_file.py on the built STL and the generator's print region
-  assert.equal(calls[2][1].endsWith('print_file.py'), true);
+  // a proved holder gets its print file: hex-cad print-file on the built STL and the generator's print region
+  assert.deepEqual(calls[2].slice(0, 2), [config.exe, 'print-file']);
   assert.equal(calls[2][2], join(r.files.folder, 'build', 'hex-bin@L~x.stl'));
   assert.equal(r.files.print, join(r.files.folder, 't.3mf'));
   assert.ok(existsSync(r.files.print));

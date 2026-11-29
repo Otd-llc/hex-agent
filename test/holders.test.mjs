@@ -41,7 +41,7 @@ test('a kit is proved with the held folder the generator names', async () => {
   const exec = async (cmd, args) => {
     calls.push([cmd, ...args]);
     if (cmd === 'py' && args[0].endsWith('print_file.py')) return { code: 1, stdout: '', stderr: '' };
-    if (cmd === 'py') {
+    if (args[0] === 'holder') {
       const out = args[2];
       const recipe = join(out, 'k.recipe.json'), scene = join(out, 'k.scene.json');
       writeFileSync(recipe, '{}');
@@ -72,11 +72,9 @@ test('the generator\'s result line and the build gate\'s lines are read', () => 
   assert.deepEqual(b.held.map((h) => [h.tool, h.verdict]), [['cutters', 'OK'], ['pliers-45', 'CHECK']]);
 });
 
-// A hex-core checkout with nothing in it but the two files designHolder looks for.
+// A hex-core checkout with nothing in it but the binary designHolder looks for.
 function fakeCore() {
   const dir = mkdtempSync(join(tmpdir(), 'hex-core-'));
-  mkdirSync(join(dir, 'tools', 'bolt_on'), { recursive: true });
-  writeFileSync(join(dir, 'tools', 'bolt_on', 'holder.py'), '');
   mkdirSync(join(dir, 'target', 'release'), { recursive: true });
   const config = holderConfig({ HEX_CORE_DIR: dir, HEX_PYTHON: 'py' });
   writeFileSync(config.exe, '');
@@ -92,7 +90,7 @@ function fakeExec({ made = true, gate = 'ok' } = {}) {
       writeFileSync(args[3], 'PK');
       return { code: 0, stdout: `PRINT wrote ${args[3]}`, stderr: '' };
     }
-    if (cmd === 'py') {
+    if (args[0] === 'holder') {
       const out = args[2];
       if (!made) {
         return { code: 1, stdout: 'HOLDER refused hex-bin-bolt-edge-m-solid-drain-x2: a drained bin\nHOLDER result {"made": false, "refused": {"tool": "hex-bin-bolt-edge-m-solid-drain-x2", "why": "a drained bin"}, "dropped": []}\n', stderr: '' };
@@ -124,7 +122,8 @@ test('a holder made and proved: what it holds, what it dropped and why, and wher
   assert.match(r.note, /cannot place a holder yet/);
   // the spec it wrote, the generator with --fit, then the gate with the tools' folder
   assert.ok(existsSync(join(r.files.folder, 'spec.json')));
-  assert.deepEqual(calls[0].slice(-3), ['--hex-cad', config.exe, '--fit']);
+  assert.deepEqual(calls[0].slice(0, 2), [config.exe, 'holder']);
+  assert.ok(calls[0].includes('--fit') && calls[0].includes('--held') && calls[0].includes('--families'));
   assert.equal(calls[1][0], config.exe);
   assert.ok(calls[1].includes('--held') && calls[1].includes('--scene'));
   assert.ok(existsSync(join(r.files.folder, 'build.log')));

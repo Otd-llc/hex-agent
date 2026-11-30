@@ -240,6 +240,58 @@ test("design_holder by the service: every way a job ends, mapped to the command 
   assert.match((await run({ state: 'made', tools: ['cutters'], dropped: [], holds: [] }, {})).error, /part.stl/);
 });
 
+test('the service address is refused with a user name, a password, a query, a fragment or another scheme, naming none of it', async () => {
+  const cases = [
+    ['http://agent:s3cr3t-pw@127.0.0.1:5190', /no user name or password/],
+    ['http://s3cr3t-user@127.0.0.1:5190', /no user name or password/],
+    ['http://:s3cr3t-pw@127.0.0.1:5190', /no user name or password/],
+    ['http://127.0.0.1:5190/?token=s3cr3t-q', /no query/],
+    ['http://127.0.0.1:5190/?', /no query/],
+    ['http://127.0.0.1:5190/#s3cr3t-f', /no fragment/],
+    ['ftp://127.0.0.1:5190', /http or https/],
+    ['file:///s3cr3t-path', /http or https/],
+    ['not a url s3cr3t', /not a URL/],
+  ];
+  for (const [url, want] of cases) {
+    const s = serviceConfig({ HEX_PART_SERVICE_URL: url, HEX_PASS_KEY: KEY_HEX });
+    assert.match(s.urlProblem, want, url);
+    assert.equal(s.url, null);
+    // nothing is asked of a refused address, and its error names none of it
+    const f = fakeService([[202, { job: JOB, state: 'made' }]]);
+    const r = await runHolderJob(s, BODY, f);
+    assert.match(r.error, want, url);
+    assert.equal(f.asked.length, 0);
+    assert.match((await fetchJobFile(s, JOB, 'part.stl', f)).error, want);
+    const d = await designHolder(ARGS, { config: { dir: null, service: s }, outDir: mkdtempSync(join(tmpdir(), 'run-')), name: 'u', job: f });
+    assert.match(d.error, want, url);
+    for (const said of [s.urlProblem, JSON.stringify(s), JSON.stringify(r), JSON.stringify(d)]) assert.ok(!said.includes('s3cr3t'), `${url}: ${said}`);
+  }
+  // a path is kept for the requests; only the origin is named
+  const p = serviceConfig({ HEX_PART_SERVICE_URL: 'https://parts.example.com/hex/', HEX_PASS_KEY: KEY_HEX });
+  assert.equal(p.url, 'https://parts.example.com');
+  assert.equal(p.base, 'https://parts.example.com/hex');
+  assert.equal(p.urlProblem, null);
+});
+
+test('no message names more of the address than its origin', async () => {
+  // userinfo never gets past the config; a path given is in no message, log line or result
+  const s = serviceConfig({ HEX_PART_SERVICE_URL: 'http://127.0.0.1:5190/s3cr3t-path', HEX_PASS_KEY: KEY_HEX });
+  const lines = [];
+  const down = await runHolderJob(s, BODY, { log: (l) => lines.push(l), fetch: async () => { throw Object.assign(new TypeError('fetch failed'), { cause: { code: 'ECONNREFUSED' } }); } });
+  assert.equal(down.error, 'the part service at http://127.0.0.1:5190 did not answer (ECONNREFUSED)');
+  const f = fakeService([[202, { job: JOB, state: 'queued', place: 1 }], [200, { job: JOB, state: 'refused', refused: 'kernel', field: 'Pad', dropped: [], holds: [] }]]);
+  const r = await runHolderJob(s, BODY, { ...f, log: (l) => lines.push(l) });
+  assert.equal(f.asked[0].url, 'http://127.0.0.1:5190/s3cr3t-path/v1/holder-jobs');
+  const file = await fetchJobFile(s, JOB, 'part.stl', { fetch: async () => { throw new TypeError('fetch failed'); } });
+  assert.match(file.error, /^the part service at http:\/\/127\.0\.0\.1:5190 did not answer for part\.stl/);
+  const outDir = mkdtempSync(join(tmpdir(), 'run-'));
+  const d = await designHolder(ARGS, { config: { dir: null, service: s }, outDir, name: 'p', job: jobService({ state: 'refused', refused: 'kernel', field: 'Pad', dropped: [], holds: [] }) });
+  const log = readFileSync(join(outDir, 'holders', 'p', 'service.log'), 'utf8');
+  for (const said of [...lines, JSON.stringify(down), JSON.stringify(r), JSON.stringify(file), JSON.stringify(d), log, JSON.stringify(s)]) {
+    assert.ok(!said.includes('s3cr3t'), said);
+  }
+});
+
 // The real service: hex-core's release binary (`cargo build --release -p hex-cad-cli`), named by
 // HEX_CAD_EXE, started on 127.0.0.1 with a throwaway key, a temp store and a free port, one small
 // holder made through it end to end, and the process stopped by its PID.

@@ -46,16 +46,33 @@ export function newJobId() {
 // `hex-cad serve --pass-key` reads). The key is kept out of every enumerable field, so that the
 // config written out or logged never carries it.
 export function serviceConfig(env = process.env) {
-  const url = env.HEX_PART_SERVICE_URL?.trim();
+  const text = env.HEX_PART_SERVICE_URL?.trim();
   const given = env.HEX_PASS_KEY?.trim();
-  if (!url || !given) return null;
+  if (!text || !given) return null;
   let key = keyOf(given);
   if (!key && existsSync(given)) {
     try { key = keyOf(readFileSync(given, 'utf8')); } catch { key = null; }
   }
-  const config = { url: url.replace(/\/+$/, ''), keyProblem: key ? null : 'HEX_PASS_KEY is not 64 or more hexadecimal digits, nor a file of them' };
+  const { origin, base, problem } = serviceUrl(text);
+  // `url` is the origin alone: the one form of the address any message, log line or result names
+  const config = { url: origin, urlProblem: problem, keyProblem: key ? null : 'HEX_PASS_KEY is not 64 or more hexadecimal digits, nor a file of them' };
   Object.defineProperty(config, 'key', { value: key, enumerable: false });
+  // what requests are made to: the origin and the path, if any, with no slash at its end
+  Object.defineProperty(config, 'base', { value: base, enumerable: false });
   return config;
+}
+
+// HEX_PART_SERVICE_URL parsed once: http or https, with no user name, password, query or fragment
+// (any of which could carry a secret into a message). A refusal names no part of the text given.
+export function serviceUrl(text) {
+  let u;
+  try { u = new URL(text); } catch { return { origin: null, base: null, problem: 'HEX_PART_SERVICE_URL is not a URL' }; }
+  const no = (problem) => ({ origin: null, base: null, problem });
+  if (u.protocol !== 'http:' && u.protocol !== 'https:') return no('HEX_PART_SERVICE_URL must be http or https');
+  if (u.username || u.password) return no('HEX_PART_SERVICE_URL must carry no user name or password');
+  if (u.search || text.includes('?')) return no('HEX_PART_SERVICE_URL must carry no query');
+  if (u.hash || text.includes('#')) return no('HEX_PART_SERVICE_URL must carry no fragment');
+  return { origin: u.origin, base: u.origin + u.pathname.replace(/\/+$/, ''), problem: null };
 }
 
 const sleepFor = (ms) => new Promise((ok) => setTimeout(ok, ms));
@@ -102,6 +119,7 @@ export async function runHolderJob(service, body, {
   firstPollMs = 500,
   maxPollMs = 5_000,
 } = {}) {
+  if (service.urlProblem || !service.base) return { error: service.urlProblem ?? 'HEX_PART_SERVICE_URL does not read' };
   if (!service.key) return { error: service.keyProblem ?? 'HEX_PASS_KEY does not read' };
   if (!ISSUED_JOB.test(issued)) return { error: `the issuer's job id ${issued} is not 16 to 64 of A-Z a-z 0-9 _ -` };
   const deadline = now() + maxWaitMs;
@@ -112,7 +130,7 @@ export async function runHolderJob(service, body, {
   };
   const ask = async (path, init) => {
     try {
-      return await fetchFn(service.url + path, init);
+      return await fetchFn(service.base + path, init);
     } catch (e) {
       return { error: `the part service at ${service.url} did not answer (${e?.cause?.code ?? e?.code ?? e?.name ?? 'error'})` };
     }
@@ -167,10 +185,11 @@ export async function runHolderJob(service, body, {
 // One of a made job's files (part.stl, scene.json, print.3mf) as bytes, or { error }.
 // A 429 or 503 is asked again after its Retry-After, a few times.
 export async function fetchJobFile(service, job, name, { fetch: fetchFn = globalThis.fetch, sleep = sleepFor, tries = 4 } = {}) {
+  if (service.urlProblem || !service.base) return { error: service.urlProblem ?? 'HEX_PART_SERVICE_URL does not read' };
   for (let i = 0; i < tries; i++) {
     let res;
     try {
-      res = await fetchFn(`${service.url}/v1/holder-jobs/${job}/${name}`, { method: 'GET' });
+      res = await fetchFn(`${service.base}/v1/holder-jobs/${job}/${name}`, { method: 'GET' });
     } catch (e) {
       return { error: `the part service at ${service.url} did not answer for ${name} (${e?.cause?.code ?? e?.code ?? e?.name ?? 'error'})` };
     }

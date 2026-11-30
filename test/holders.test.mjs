@@ -225,12 +225,7 @@ test('in the loop: +holders offers design_holder, says how to use it, and the tr
   assert.ok(r.events.some((e) => e.type === 'holder' && e.proved === true));
 });
 
-// todo while hex-core main (c48f3145) refuses a kit's record at the gate: every item is held
-// OK, then `hex_held::holds` asks fixtures/held-families/held.json for a source repository,
-// commit and folder it does not have ("held.json: no repository"). It runs; it passes once
-// hex-core writes those.
-const KIT_RECORD = "hex-core main refuses a kit's record: fixtures/held-families/held.json has no source repository";
-test("live: hex-core makes the owner's solder kit, every roll fed through a closed eye", { skip: !process.env.HEX_CORE_DIR && 'HEX_CORE_DIR not set', todo: KIT_RECORD, timeout: 300_000 }, async () => {
+test("live: hex-core makes the owner's solder kit, every roll fed through a closed eye", { skip: !process.env.HEX_CORE_DIR && 'HEX_CORE_DIR not set', timeout: 300_000 }, async () => {
   const outDir = mkdtempSync(join(tmpdir(), 'run-'));
   const r = await designHolder(KIT, { outDir, name: 'kit' });
   assert.ok(!r.error, r.error);

@@ -10,14 +10,35 @@
 // agent places the plain bolt bin and the holder's files go to the run folder.
 //
 // Off by default: --features=+holders. Needs HEX_CORE_DIR (a hex-core checkout at or after
-// its pull request #208, with `cargo build --release -p hex-cad-cli` run). No python.
+// its pull request #221, with `cargo build --release -p hex-cad-cli` run); nothing else: the
+// layout, the gate and the print file (`hex-cad print-file`, #216) are all that one binary.
+// No python.
 
 import { execFile } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
 // The tools hex-core has vendored (fixtures/held): the bench kit's models, not measured tools.
-export const HELD_TOOLS = ['cutters', 'pliers-45', 'pliers-90', 'pliers-straight', 'tweezers-straight', 'tweezers-curved', 'tweezers-blunt'];
+export const HELD_TOOLS = [
+  'cutters', 'pliers-45', 'pliers-90', 'pliers-straight', 'tweezers-straight', 'tweezers-curved', 'tweezers-blunt',
+  // the four hex drivers (1.5 to 3.0 mm) and the screwdriver set's driver (its bits stay in their case)
+  'driver-1.5', 'driver-2.0', 'driver-2.5', 'driver-3.0', 'screwdriver',
+  // wire strippers, sprung open: placed last, in what room is left
+  'strippers',
+];
+// The items hex-core makes from their sizes (hex_held::generator::families; their meshes, which
+// the gate proves a kit with, in fixtures/held-families):
+// a kit of them is held by cradles that feed each roll out through a closed eye in the front wall,
+// a hole row (tips) and a cup (the bottle). Generic names and sizes in mm; every size an estimate
+// (the bench kit's models), not a measured item. One may be named more than once (five tips).
+export const KIT_ITEMS = [
+  'solder-roll-54x30-w0.5', 'solder-roll-54x30-w0.6', 'solder-roll-54x30-w0.8', 'solder-roll-54x30-w1.0', 'solder-roll-54x30-w1.2',
+  'solder-roll-45x25-w0.5', 'solder-roll-45x25-w0.8', 'solder-roll-45x25-w1.0',
+  'solder-roll-63x52-w0.8', 'solder-roll-63x52-w1.0', 'solder-roll-63x52-w1.2',
+  'braid-reel-56x8-b1.5', 'braid-reel-56x8-b2.0', 'braid-reel-56x8-b2.5', 'braid-reel-56x8-b3.0', 'braid-reel-56x8-b3.5',
+  'flux-bottle-32x107', 'flux-pen-12x140', 'tin-39x12', 'iron-tip-6.5x40',
+];
+export const HOLDER_FILLS = ['plain', 'organic'];
 export const HOLDER_SIZES = ['S', 'M', 'L'];
 // An edge bolt-on bin's stem, as the configurator lists it (find_parts family binBolt) and
 // hex-core names it: hex-bin-bolt-edge-{m,f}-{solid,port}[-x2|-x3][-...]. The holder family
@@ -31,16 +52,21 @@ export function holderConfig(env = process.env) {
   return {
     dir,
     held: dir ? join(dir, 'fixtures', 'held') : null,
+    families: dir ? join(dir, 'fixtures', 'held-families') : null,
     exe: dir ? join(dir, 'target', 'release', process.platform === 'win32' ? 'hex-cad.exe' : 'hex-cad') : null,
   };
 }
 
 // What is wrong with a design_holder call, or null.
-export function checkHolderArgs({ tools, base, size, spareSlots } = {}) {
-  if (!Array.isArray(tools) || !tools.length) return `tools: a list of one or more of ${HELD_TOOLS.join(', ')}`;
-  const unknown = tools.filter((t) => !HELD_TOOLS.includes(t));
-  if (unknown.length) return `tools: ${unknown.join(', ')} not held by the family; it holds ${HELD_TOOLS.join(', ')}`;
-  if (new Set(tools).size !== tools.length) return 'tools: a tool is named twice';
+export function checkHolderArgs({ tools, base, size, spareSlots, fill } = {}) {
+  const all = [...HELD_TOOLS, ...KIT_ITEMS];
+  if (!Array.isArray(tools) || !tools.length) return `tools: a list of one or more of ${all.join(', ')}`;
+  const unknown = tools.filter((t) => !all.includes(t));
+  if (unknown.length) return `tools: ${unknown.join(', ')} not held by the family; it holds ${all.join(', ')}`;
+  const kit = tools.filter((t) => KIT_ITEMS.includes(t));
+  if (kit.length && kit.length !== tools.length) return 'tools: a kit of items (rolls, reels, bottles, tips) is held alone, with no hand tool beside it';
+  if (!kit.length && new Set(tools).size !== tools.length) return 'tools: a tool is named twice';
+  if (fill != null && !HOLDER_FILLS.includes(fill)) return `fill: one of ${HOLDER_FILLS.join(', ')}`;
   if (typeof base !== 'string' || !EDGE_BIN.test(base)) return 'base: an edge bolt-on bin stem, such as hex-bin-bolt-edge-m-solid-x2 (find_parts family binBolt)';
   if (!HOLDER_SIZES.includes(size)) return `size: one of ${HOLDER_SIZES.join(', ')}`;
   if (spareSlots != null && !(Number.isInteger(spareSlots) && spareSlots >= 0 && spareSlots <= 4)) return 'spareSlots: 0 to 4';
@@ -87,9 +113,11 @@ export async function designHolder(args, { config = holderConfig(), outDir, exec
   const id = name ?? `holder-${Date.now().toString(36)}`;
   const dir = resolve(outDir, 'holders', id);
   mkdirSync(dir, { recursive: true });
-  const spec = { schema: 'hex-holder/1', name: id, base: args.base, size: args.size, tools: args.tools, spare_slots: args.spareSlots ?? 1 };
+  const kit = args.tools.some((t) => KIT_ITEMS.includes(t));
+  const spec = { schema: 'hex-holder/1', name: id, base: args.base, size: args.size, tools: args.tools, spare_slots: args.spareSlots ?? 1, ...(args.fill ? { fill: args.fill } : {}) };
   writeFileSync(join(dir, 'spec.json'), JSON.stringify(spec, null, 1) + '\n');
 
+  // the layout reads the hand tools' folder; a kit's items it makes from their sizes
   const gen = await exec(config.exe, ['holder', join(dir, 'spec.json'), dir, '--held', config.held, '--fit']);
   writeFileSync(join(dir, 'generate.log'), gen.stdout + gen.stderr);
   const made = gen.error ? null : parseResult(gen.stdout);
@@ -100,12 +128,30 @@ export async function designHolder(args, { config = holderConfig(), outDir, exec
   }
 
   const buildDir = join(dir, 'build');
-  const gate = await exec(config.exe, ['build', '--recipe', made.recipe, '--out', buildDir, '--no-store', '--force', '--stl', '--scene', made.scene, '--held', config.held]);
+  // the gate proves a kit with its items' meshes (fixtures/held-families), hand tools with theirs
+  const heldDir = kit ? config.families : config.held;
+  const gate = await exec(config.exe, ['build', '--recipe', made.recipe, '--out', buildDir, '--no-store', '--force', '--stl', '--scene', made.scene, '--held', heldDir]);
   writeFileSync(join(dir, 'build.log'), gate.stdout + gate.stderr);
   const b = parseBuild(gate.stdout + '\n' + gate.stderr);
   const scene = JSON.parse(readFileSync(made.scene, 'utf8'));
   const heldBy = Object.fromEntries(scene.tools.map((t) => [t.tool, t.held_by]));
   const proved = gate.code === 0 && b.verdict === 'clear' && b.proved && b.held.length === made.tools.length && b.held.every((h) => h.verdict === 'OK');
+  // The print file, only for a proved holder: the built STL as a PrusaSlicer 3MF carrying the house
+  // print intent, the holder's fill at 10% infill and the bin at 30% (hex-core `hex-cad print-file`).
+  let print = null;
+  let printProblem = null;
+  if (proved && made.print) {
+    const stl = existsSync(buildDir) ? readdirSync(buildDir).filter((f) => f.endsWith('.stl')) : [];
+    if (stl.length !== 1) {
+      printProblem = `no print file: the build wrote ${stl.length} STL files`;
+    } else {
+      const out = join(dir, `${id}.3mf`);
+      const p = await exec(config.exe, ['print-file', join(buildDir, stl[0]), made.print, out]);
+      writeFileSync(join(dir, 'print.log'), p.stdout + p.stderr);
+      if (p.code === 0 && existsSync(out)) print = out;
+      else printProblem = `no print file: hex-cad print-file exit ${p.error ?? p.code}`;
+    }
+  }
   return {
     made: true,
     proved,
@@ -114,25 +160,34 @@ export async function designHolder(args, { config = holderConfig(), outDir, exec
     holds: made.tools.map((t) => ({ tool: t, heldBy: heldBy[t] ?? null, check: b.held.find((h) => h.tool === t)?.verdict ?? null })),
     dropped,
     ...(proved ? {} : { problem: b.refused ?? `gate exit ${gate.code}, verdict ${b.verdict}, proved ${b.proved}` }),
-    files: { folder: dir, recipe: made.recipe, scene: made.scene },
+    files: { folder: dir, recipe: made.recipe, scene: made.scene, ...(print ? { print } : {}) },
+    ...(printProblem ? { printProblem } : {}),
     note: 'Designed and proved offline by hex-core. The live configurator cannot place a holder yet: place the plain bolt-on bin ' +
-      `${args.base} where it goes (find_sockets family binBolt), and say in finish that the holder is a separate print file in the run folder. ` +
-      'The tools fit the bench kit\'s models, not measured tools.',
+      `${args.base} where it goes (find_sockets family binBolt), and say in finish that the holder is a separate print file in the run folder` +
+      (print ? ' (a PrusaSlicer 3MF: the holder\'s fill at 10% infill, the bin at the house 30%). ' : '. ') +
+      (kit
+        ? 'Each roll feeds out through its own eye in the front wall. The items\' sizes are estimates (the bench kit\'s models), not measured: say so in finish.'
+        : 'The tools fit the bench kit\'s models, not measured tools.'),
   };
 }
 
 export const DESIGN_HOLDER_SPEC = {
   name: 'design_holder',
   description:
-    'Design a bolt-on bin that holds hand tools upright (flush cutters on a saddle, needle-nose pliers in raked pockets, tweezers in slots), ' +
+    'Design a bolt-on bin that holds hand tools upright (flush cutters on a saddle, needle-nose pliers in raked pockets, tweezers in slots, ' +
+    'hex drivers and the screwdriver shaft down in raked holes, wire strippers head down with their handles fanned open), ' +
     'made and proved offline by hex-core: built, and each tool dropped in, tipped and taken out. Tools it cannot hold at this bin and size are dropped, ' +
-    'each with the reason. The live build cannot show the holder yet: place the plain bolt-on bin it is made on. Takes 10 to 60 s.',
+    'each with the reason. Or a solder kit instead of hand tools: rolls on edge in cradles that feed each wire out through its own eye in the front wall ' +
+    '(more on a raised deck behind), braid reels likewise, iron tips point up in holes, a flux bottle, flux pen or tinner tin each in a cup; ' +
+    'what does not fit is dropped with the reason; the items are named by family ' +
+    'and size and held alone, an item may be named more than once. The live build cannot show the holder yet: place the plain bolt-on bin it is made on. Takes 10 to 60 s.',
   parameters: {
     type: 'object',
     properties: {
-      tools: { type: 'array', items: { type: 'string', enum: HELD_TOOLS }, description: 'The tools to hold.' },
+      tools: { type: 'array', items: { type: 'string', enum: [...HELD_TOOLS, ...KIT_ITEMS] }, description: 'The tools to hold, or a kit\'s items (solder-roll-<flange>x<width>-w<wire>, braid-reel-..., flux-bottle-..., iron-tip-...; sizes in mm).' },
+      fill: { type: 'string', enum: HOLDER_FILLS, description: 'plain (default), or organic: the owner-approved landforms, drawn for the layouts the owner has passed (the solder kit of five rolls, a braid reel, five tips and a flux bottle on hex-bin-bolt-edge-m-solid-x2 at L); refused elsewhere.' },
       base: { type: 'string', description: 'The edge bolt-on bin stem to make it on, as find_parts lists it (family binBolt), e.g. hex-bin-bolt-edge-m-solid-x2; a solid bin, two or three storeys for cutters.' },
-      size: { type: 'string', enum: HOLDER_SIZES, description: 'The system size. L holds the most: all seven on a two-storey bin.' },
+      size: { type: 'string', enum: HOLDER_SIZES, description: 'The system size. L holds the most: eleven of the thirteen tools on a two-storey bin.' },
       spareSlots: { type: 'integer', description: 'Extra tweezer slots for the user\'s own (default 1).' },
     },
     required: ['tools', 'base', 'size'],

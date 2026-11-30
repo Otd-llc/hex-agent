@@ -85,7 +85,7 @@ Working method for this session: plan, then batch. First survey with get_build, 
 // passes, all 3 citing a wrong ref; off until a live A/B.
 // ewDrawers, rollbackRead, topology and verify are the Modal-review fixes 1-4 (default on): a batch turns one
 // off (--features=-topology) for its before arm on the same commit, so each gain keeps a known cause.
-// holders (design_holder) is off: it needs a local hex-core (HEX_CORE_DIR) and has no eval yet.
+// holders (design_holder) is off: it needs hex-core (its part service, or a local checkout: HEX_CORE_DIR) and has no eval yet.
 export const DEFAULT_FEATURES = { acceptance: false, abstain: true, rolegraph: false, cites: false, ewDrawers: true, rollbackRead: true, topology: true, verify: true, holders: false };
 
 // Parse --features: a list of names turns exactly those on; 'none' turns all off; absent keeps the defaults;

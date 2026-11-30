@@ -13,10 +13,16 @@
 // its pull request #221, with `cargo build --release -p hex-cad-cli` run); nothing else: the
 // layout, the gate and the print file (`hex-cad print-file`, #216) are all that one binary.
 // No python.
+//
+// Or, where HEX_PART_SERVICE_URL and HEX_PASS_KEY are both set, from hex-core's part service
+// (`hex-cad serve --pass-key`): a holder job, signed with the service's key, made, proved and kept
+// there as the configurator picker's holders are (src/part-service.mjs). HEX_CORE_DIR is then not
+// read. With either unset, the command line as above.
 
 import { execFile } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { serviceConfig, runHolderJob, fetchJobFile } from './part-service.mjs';
 
 // The tools hex-core has vendored (fixtures/held): the bench kit's models, not measured tools.
 export const HELD_TOOLS = [
@@ -54,6 +60,9 @@ export function holderConfig(env = process.env) {
     held: dir ? join(dir, 'fixtures', 'held') : null,
     families: dir ? join(dir, 'fixtures', 'held-families') : null,
     exe: dir ? join(dir, 'target', 'release', process.platform === 'win32' ? 'hex-cad.exe' : 'hex-cad') : null,
+    // hex-core's part service, where HEX_PART_SERVICE_URL and HEX_PASS_KEY are both set: then
+    // design_holder asks it for a holder job instead of running the command line (src/part-service.mjs)
+    service: serviceConfig(env),
   };
 }
 
@@ -101,11 +110,109 @@ export function parseBuild(text) {
   return { verdict, proved, volumeMm3: Number.isFinite(volume) ? volume : null, held, refused };
 }
 
+// What the model is told of a holder made, by either path.
+function holderNote(args, kit, print) {
+  return 'Designed and proved by hex-core\'s part service, which keeps it. The live configurator cannot place a holder yet: place the plain bolt-on bin ' +
+    `${args.base} where it goes (find_sockets family binBolt), and say in finish that the holder is a separate print file in the run folder` +
+    (print ? ' (a PrusaSlicer 3MF: the holder\'s fill at 10% infill, the bin at the house 30%). ' : '. ') +
+    (kit
+      ? 'Each roll feeds out through its own eye in the front wall. The items\' sizes are estimates (the bench kit\'s models), not measured: say so in finish.'
+      : 'The tools fit the bench kit\'s models, not measured tools.');
+}
+
+const NOTHING_MADE = 'Nothing was made. Try a larger size, a taller bin (cutters need two or more storeys), or fewer tools.';
+
+// The spec of one holder, as both paths send it.
+function holderSpec(args, id) {
+  return { schema: 'hex-holder/1', name: id, base: args.base, size: args.size, tools: args.tools, spare_slots: args.spareSlots ?? 1, ...(args.fill ? { fill: args.fill } : {}) };
+}
+
+// The holder from hex-core's part service (a holder job: laid out with --fit, built at the print's
+// density, proved at every feature and with every tool in it, its print file made; kept by the
+// service, so the same holder asked again is made at once). The files go where the command
+// line's path puts them: <dir>/spec.json, <dir>/<id>.scene.json, <dir>/build/<id>.stl and
+// <dir>/<id>.3mf, with the job's last answer in <dir>/job.json and what was asked in service.log.
+// The job's routes give no recipe, so files.recipe is not there.
+async function designHolderByService(args, { service, dir, id, kit, job: jobOptions = {} }) {
+  const body = JSON.stringify(holderSpec(args, id));
+  writeFileSync(join(dir, 'spec.json'), body + '\n');
+  const lines = [];
+  const r = await runHolderJob(service, body, { ...jobOptions, log: (l) => lines.push(l) });
+  writeFileSync(join(dir, 'service.log'), lines.join('\n') + '\n');
+  if (r.error) return { error: `hex-core's part service: ${r.error}`.slice(0, 600) };
+  const end = r.end;
+  writeFileSync(join(dir, 'job.json'), JSON.stringify(end, null, 1) + '\n');
+  const dropped = (end.dropped ?? []).map((d) => ({ tool: d.tool, why: d.why }));
+  const holds = (end.holds ?? []).map((h) => ({ tool: h.tool, heldBy: h.held_by ?? null, check: h.verdict ?? null }));
+  const base = { base: args.base, size: args.size };
+  if (end.state === 'failed') return { error: `hex-core's part service: the holder job failed (${end.refused ?? 'no word'})` };
+  if (end.state === 'refused') {
+    if (end.refused === 'generator') {
+      return { made: false, ...base, refused: { tool: end.field ?? null, why: end.why ?? null }, dropped, note: NOTHING_MADE };
+    }
+    if (end.refused === 'spec') return { error: `hex-core's part service refused the spec${end.field ? ` at ${end.field}` : ''}` };
+    const what = {
+      held: `a held tool is not held, blocks a bolt or meets another: ${end.field ?? 'a tool'}`,
+      verdict: 'the recipe\'s verdict refused it',
+      kernel: `the kernel refused ${end.field ?? 'a feature'}`,
+      'count-taken': 'the build took a count of edges',
+      proof: 'the part was not proved at every feature',
+      print: 'no print file could be made of it',
+    }[end.refused] ?? `refused ${end.refused}`;
+    return { made: true, proved: false, ...base, holds, dropped, problem: `hex-core's part service refused it: ${what}`, files: { folder: dir } };
+  }
+  if (end.state !== 'made') return { error: `hex-core's part service: the holder job ended ${end.state}` };
+
+  // made: proved at every feature and every tool held; its three files
+  const got = {};
+  for (const name of ['part.stl', 'scene.json', 'print.3mf']) {
+    got[name] = await fetchJobFile(service, r.job, name, jobOptions);
+  }
+  const bad = ['part.stl', 'scene.json'].find((n) => got[n].error);
+  if (bad) return { error: `hex-core's part service made the holder, but ${got[bad].error}`.slice(0, 600) };
+  const scene = join(dir, `${id}.scene.json`);
+  writeFileSync(scene, got['scene.json'].bytes);
+  mkdirSync(join(dir, 'build'), { recursive: true });
+  const stl = join(dir, 'build', `${id}.stl`);
+  writeFileSync(stl, got['part.stl'].bytes);
+  let print = null;
+  if (!got['print.3mf'].error) {
+    print = join(dir, `${id}.3mf`);
+    writeFileSync(print, got['print.3mf'].bytes);
+  }
+  // the scene says how each tool is held where the job's answer does not
+  let heldBy = {};
+  try { heldBy = Object.fromEntries(JSON.parse(got['scene.json'].bytes.toString('utf8')).tools.map((t) => [t.tool, t.held_by])); } catch { heldBy = {}; }
+  const tools = end.tools ?? holds.map((h) => h.tool);
+  return {
+    made: true,
+    proved: true,
+    ...base,
+    holds: tools.map((t) => {
+      const h = holds.find((x) => x.tool === t);
+      return { tool: t, heldBy: h?.heldBy ?? heldBy[t] ?? null, check: h?.check ?? null };
+    }),
+    dropped,
+    files: { folder: dir, scene, stl, ...(print ? { print } : {}) },
+    ...(print ? {} : { printProblem: `no print file: ${got['print.3mf'].error}` }),
+    note: holderNote(args, kit, print),
+  };
+}
+
 // Design and prove one holder. `exec` (cmd, args) -> {code, stdout, stderr, error} is the
-// runner; tests pass their own. Returns what the model reads.
-export async function designHolder(args, { config = holderConfig(), outDir, exec = run, name = null } = {}) {
+// runner; tests pass their own. With config.service (HEX_PART_SERVICE_URL and HEX_PASS_KEY) the
+// holder is a job of hex-core's part service instead, and `job` ({fetch, sleep, now, maxWaitMs,
+// ...}) is the tests' to give. Returns what the model reads.
+export async function designHolder(args, { config = holderConfig(), outDir, exec = run, name = null, job = {} } = {}) {
   const bad = checkHolderArgs(args);
   if (bad) return { error: bad };
+  if (config.service) {
+    const id = name ?? `holder-${Date.now().toString(36)}`;
+    const dir = resolve(outDir, 'holders', id);
+    mkdirSync(dir, { recursive: true });
+    const kit = args.tools.some((t) => KIT_ITEMS.includes(t));
+    return designHolderByService(args, { service: config.service, dir, id, kit, job });
+  }
   if (!config.dir || !existsSync(config.held)) {
     return { error: 'holders are not set up here: HEX_CORE_DIR must name a hex-core checkout (fixtures/held)' };
   }

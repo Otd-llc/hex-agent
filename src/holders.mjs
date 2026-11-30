@@ -1,5 +1,7 @@
-// Holders: a bolt-on bin that holds hand tools, designed by hex-core's holder family
-// (tools/bolt_on/holder.py in Otd-llc/hex-core) and proved by its build gate
+// Holders: a bolt-on bin that holds hand tools, laid out by hex-core's holder family
+// (`hex-cad holder`, hex_held::holder in Otd-llc/hex-core: the Rust port of holder.py,
+// held to its five fixtures; the owner's rule of 2026-11-29 that what decides a part is
+// Rust in hex-core) and proved by its build gate
 // (hex-cad build --recipe --scene --held: built, proved at every feature, and each tool
 // dropped in, tipped, pushed and taken out against the built mesh).
 //
@@ -7,9 +9,8 @@
 // holder yet (its custom-parts hexAPI takes recipes for full bases, not bolt bins), so the
 // agent places the plain bolt bin and the holder's files go to the run folder.
 //
-// Off by default: --features=+holders. Needs HEX_CORE_DIR (a hex-core checkout with
-// `cargo build --release -p hex-cad-cli` run) and a python with numpy and shapely
-// (HEX_PYTHON, default `python`).
+// Off by default: --features=+holders. Needs HEX_CORE_DIR (a hex-core checkout at or after
+// its pull request #208, with `cargo build --release -p hex-cad-cli` run). No python.
 
 import { execFile } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -29,7 +30,7 @@ export function holderConfig(env = process.env) {
   const dir = env.HEX_CORE_DIR ? resolve(env.HEX_CORE_DIR) : null;
   return {
     dir,
-    python: env.HEX_PYTHON || 'python',
+    held: dir ? join(dir, 'fixtures', 'held') : null,
     exe: dir ? join(dir, 'target', 'release', process.platform === 'win32' ? 'hex-cad.exe' : 'hex-cad') : null,
   };
 }
@@ -79,8 +80,8 @@ export function parseBuild(text) {
 export async function designHolder(args, { config = holderConfig(), outDir, exec = run, name = null } = {}) {
   const bad = checkHolderArgs(args);
   if (bad) return { error: bad };
-  if (!config.dir || !existsSync(join(config.dir, 'tools', 'bolt_on', 'holder.py'))) {
-    return { error: 'holders are not set up here: HEX_CORE_DIR must name a hex-core checkout (tools/bolt_on/holder.py)' };
+  if (!config.dir || !existsSync(config.held)) {
+    return { error: 'holders are not set up here: HEX_CORE_DIR must name a hex-core checkout (fixtures/held)' };
   }
   if (!existsSync(config.exe)) return { error: `holders are not set up here: no ${config.exe} (cargo build --release -p hex-cad-cli in hex-core)` };
   const id = name ?? `holder-${Date.now().toString(36)}`;
@@ -89,7 +90,7 @@ export async function designHolder(args, { config = holderConfig(), outDir, exec
   const spec = { schema: 'hex-holder/1', name: id, base: args.base, size: args.size, tools: args.tools, spare_slots: args.spareSlots ?? 1 };
   writeFileSync(join(dir, 'spec.json'), JSON.stringify(spec, null, 1) + '\n');
 
-  const gen = await exec(config.python, [join(config.dir, 'tools', 'bolt_on', 'holder.py'), join(dir, 'spec.json'), dir, '--hex-cad', config.exe, '--fit']);
+  const gen = await exec(config.exe, ['holder', join(dir, 'spec.json'), dir, '--held', config.held, '--fit']);
   writeFileSync(join(dir, 'generate.log'), gen.stdout + gen.stderr);
   const made = gen.error ? null : parseResult(gen.stdout);
   if (!made) return { error: `the holder generator did not answer (${gen.error ?? `exit ${gen.code}`}): ${(gen.stderr || gen.stdout).trim().split(/\r?\n/).slice(-2).join(' ')}`.slice(0, 600) };
@@ -99,7 +100,7 @@ export async function designHolder(args, { config = holderConfig(), outDir, exec
   }
 
   const buildDir = join(dir, 'build');
-  const gate = await exec(config.exe, ['build', '--recipe', made.recipe, '--out', buildDir, '--no-store', '--force', '--stl', '--scene', made.scene, '--held', join(config.dir, 'fixtures', 'held')]);
+  const gate = await exec(config.exe, ['build', '--recipe', made.recipe, '--out', buildDir, '--no-store', '--force', '--stl', '--scene', made.scene, '--held', config.held]);
   writeFileSync(join(dir, 'build.log'), gate.stdout + gate.stderr);
   const b = parseBuild(gate.stdout + '\n' + gate.stderr);
   const scene = JSON.parse(readFileSync(made.scene, 'utf8'));

@@ -71,9 +71,10 @@
   makes a tool holder with hex-core's holder family and proves it offline (built, every
   tool dropped in and taken out), but the configurator's custom-parts hexAPI takes
   recipes for full bases, not bolt-on bins, so the build shows the plain bin and the
-  holder is a print file in the run folder. It runs only where a hex-core checkout is
-  named (`HEX_CORE_DIR`), holds only the thirteen tools hex-core vendors (the bench kit's
-  models, not measured tools), and has no eval yet: unit tests and three live tests. Its
+  holder is a print file in the run folder. It runs only where hex-core's part service is
+  named (`HEX_PART_SERVICE_URL` and `HEX_PASS_KEY`; the job's routes give no recipe, so
+  `files.recipe` is not there) or a hex-core checkout is (`HEX_CORE_DIR`), holds only the thirteen tools hex-core vendors (the bench kit's
+  models, not measured tools), and has no eval yet: unit tests, three live tests of the command line and one of the service. Its
   print file (`<id>.3mf`) is in PrusaSlicer's dialect only (the holder's fill at 10%
   infill, the bin at the house 30%); the Orca / Creality dialect is not written yet.
 - **Not measured yet:** the role-graph planner (`--features=rolegraph`,
